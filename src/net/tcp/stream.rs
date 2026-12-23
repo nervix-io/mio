@@ -302,7 +302,14 @@ impl Write for TcpStream {
     }
 
     fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
-        self.inner.do_io(|mut inner| inner.write_vectored(bufs))
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            self.inner.do_io(|inner| crate::sys::tcp::write_vectored(inner, bufs))
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            self.inner.do_io(|mut inner| inner.write_vectored(bufs))
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -316,7 +323,14 @@ impl Write for &'_ TcpStream {
     }
 
     fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
-        self.inner.do_io(|mut inner| inner.write_vectored(bufs))
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            self.inner.do_io(|inner| crate::sys::tcp::write_vectored(inner, bufs))
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        {
+            self.inner.do_io(|mut inner| inner.write_vectored(bufs))
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {

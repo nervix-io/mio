@@ -137,3 +137,27 @@ pub(crate) fn accept(listener: &net::TcpListener) -> io::Result<(net::TcpStream,
     // initialised.
     unsafe { to_socket_addr(addr.as_ptr()) }.map(|addr| (stream, addr))
 }
+
+// `writev` can raise SIGPIPE when Rust is called by an embedding application that keeps the
+// default disposition. Keep the same vectored write and readiness handling as single-buffer TCP
+// writes, which already send with MSG_NOSIGNAL.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) fn write_vectored(
+    socket: &net::TcpStream,
+    bufs: &[io::IoSlice<'_>],
+) -> io::Result<usize> {
+    // Preserve the standard library's prefix limit and successful empty writes, even after
+    // write shutdown. A zero-byte sendmsg on that socket would instead report EPIPE.
+    let bufs = &bufs[..bufs.len().min(libc::UIO_MAXIOV as usize)];
+    if bufs.iter().all(|buf| buf.is_empty()) {
+        return Ok(0);
+    }
+    // SAFETY: msghdr contains only pointers and integers; zero means no destination or control
+    // data. IoSlice is ABI-compatible with iovec on Unix, and this call only reads the slices.
+    let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
+    message.msg_iov = bufs.as_ptr().cast::<libc::iovec>().cast_mut();
+    // The field is `size_t` with glibc and Bionic, and `c_int` with musl; the clamp above keeps
+    // the count within both.
+    message.msg_iovlen = bufs.len() as _;
+    syscall!(sendmsg(socket.as_raw_fd(), &message, libc::MSG_NOSIGNAL)).map(|sent| sent as usize)
+}
